@@ -1,0 +1,59 @@
+version: "3.9"
+
+services:
+  api:
+    build: ./api
+    container_name: data_collection_api
+    restart: always
+    depends_on:
+      - postgres
+      - mosquitto
+    ports:
+      - "192.168.1.53:5000:5000"
+    environment:
+      - FLASK_ENV=production
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=data_collection
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - MQTT_BROKER=mosquitto
+      - MQTT_PORT=1883
+    networks:
+      - data_net
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: data_mosquitto
+    restart: always
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - mosquitto_data:/mosquitto/data
+    networks:
+      - data_net
+
+  postgres:
+    image: postgres:15
+    container_name: data_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: data_collection
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - data_net
+
+volumes:
+  postgres_data:
+  mosquitto_data:
+
+networks:
+  data_net:
+    driver: bridge
