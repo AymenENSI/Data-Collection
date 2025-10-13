@@ -16,7 +16,7 @@ def get_db_connection():
         dbname=os.getenv("DB_NAME", "data_collection"),
         user=os.getenv("DB_USER", "postgres"),
         password=os.getenv("DB_PASSWORD", "postgres"),
-        host=os.getenv("DB_HOST", "localhost"),  # 
+        host=os.getenv("DB_HOST", "db"),  
         port=os.getenv("DB_PORT", "5432")
     )
 
@@ -27,12 +27,18 @@ MQTT_BROKER = MQTT_BROKER = os.getenv("MQTT_BROKER", "192.168.1.53")
 MQTT_PORT = 1883
 MQTT_TOPIC = "esp32/data"
 
-# Stocke le dernier message MQTT valide
-mqtt_data = {}
-
 # -----------------------------
 # MQTT callbacks
 # -----------------------------
+
+# Store data in Flask application context
+def get_last_message():
+    if not hasattr(app, 'last_mqtt_message'):
+        app.last_mqtt_message = {}
+    return app.last_mqtt_message
+
+def set_last_message(message):
+    app.last_mqtt_message = message
 def on_connect(client, userdata, flags, reasonCode, properties):
     if reasonCode == 0:
         print("Connected successfully to MQTT broker (v5)")
@@ -41,20 +47,20 @@ def on_connect(client, userdata, flags, reasonCode, properties):
         print(f"Failed to connect, reason code {reasonCode}")
 
 def on_message(client, userdata, msg):
-    global mqtt_data
     try:
         payload = msg.payload.decode()
-        payload = payload.replace("nan", "null")  # ou "0"
+        payload = payload.replace("nan", "null")
         data = json.loads(payload)
 
         print(f"MQTT received raw: {data}")
 
-        # Vérifier si les valeurs sont valides (pas NaN)
+        # Check if values are valid (not NaN)
         if any(str(data[key]).lower() == 'nan' for key in ['temperature', 'humidity', 'light', 'gas']):
             print("Invalid data received, skipping insertion")
             return
 
-        mqtt_data = data  # stocke le dernier message valide
+        # Store the last valid message
+        set_last_message(data)
 
         # -----------------------------
         # Insert into PostgreSQL
@@ -102,14 +108,14 @@ mqtt_client.on_connect = on_connect
 mqtt_client.on_message = on_message
 
 def start_mqtt():
-    """Lance le client MQTT dans un thread séparé"""
+    """Starts the MQTT client in a separate thread"""
     try:
         mqtt_client.connect(MQTT_BROKER, MQTT_PORT, 60)
         mqtt_client.loop_forever()  # Bloquant
     except Exception as e:
         print(f"Could not connect to MQTT broker: {e}")
 
-# Lancer MQTT dans un thread séparé
+# Start MQTT in a separate thread
 threading.Thread(target=start_mqtt, daemon=True).start()
 
 # -----------------------------
@@ -121,15 +127,15 @@ def index():
 
 @app.route('/last', methods=['GET'])
 def last_message():
-    """Retourne le dernier message MQTT reçu"""
-    global mqtt_data
-    if not mqtt_data:
+    """Returns the last received MQTT message"""
+    last_data = get_last_message()
+    if not last_data or len(last_data) == 0:
         return jsonify({"message": "No MQTT data received yet"})
-    return jsonify(mqtt_data)
+    return jsonify(last_data.copy())
 
 # -----------------------------
 # Run Flask app
 # -----------------------------
 if __name__ == '__main__':
-    # Flask sur un port HTTP différent de 1883
+    # Flask on a different HTTP port than 1883
     app.run(host="0.0.0.0", port=5000, debug=False)

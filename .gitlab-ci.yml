@@ -17,7 +17,7 @@ test:
     DB_PASSWORD: postgres
     DB_NAME: data_collection
     MQTT_BROKER: mqtt
-    API_HOST: api  # si ton conteneur s'appelle 'api'
+    API_HOST: data_collection_api  # Container NAME from docker-compose
   before_script:
     - pip install -r requirements.txt
   script:

@@ -46,3 +46,5 @@ Thumbs.db
 
 # Database
 *.sqlite3
+
+git push -u origin master
