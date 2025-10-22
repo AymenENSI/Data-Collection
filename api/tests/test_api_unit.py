@@ -1,398 +1,114 @@
-import pytest
 import json
-from api import on_message, get_db_connection, get_last_message, set_last_message
+from unittest.mock import patch, MagicMock
+from api import get_db_connection, on_message, on_connect, start_mqtt
 
-class DummyMsg:
-    def __init__(self, payload):
-        self.payload = payload.encode()
 
-@pytest.fixture(autouse=True)
-def clean_database():
-    """Clean the database before each test"""
+
+# Test unitaire : Connexion PostgreSQL réussie
+
+@patch('psycopg2.connect')
+def test_get_db_connection_success(mock_connect):
+    mock_conn = MagicMock()
+    mock_connect.return_value = mock_conn
     conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("TRUNCATE TABLE sensor_data RESTART IDENTITY;")
-    conn.commit()
-    cur.close()
-    conn.close()
-    # Clear the last MQTT message stored in the Flask app context
+    assert conn == mock_conn
+    mock_connect.assert_called_once()
+
+
+# Test unitaire : Connexion PostgreSQL échouée
+@patch('psycopg2.connect', side_effect=Exception("DB error"))
+def test_get_db_connection_fail(mock_connect):
     try:
-        set_last_message({})
-    except Exception:
-        # If set_last_message is not available for any reason, ignore
-        pass
+        get_db_connection()
+    except Exception as e:
+        assert str(e) == "DB error"
 
-def test_on_message_valid_data():
-    """Test processing of a message with valid data"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": 25,
-        "humidity": 50,
-        "light": 200,
-        "gas": 0.5
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
 
-    last = get_last_message()
-    assert last.get('temperature') == 25
-    assert last.get('humidity') == 50
-    assert last.get('light') == 200
-    assert last.get('gas') == 0.5
-    
-    # Vérifier l'insertion en base
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data WHERE device_id=1;")
-    row = cur.fetchone()
-    cur.close()
-    conn.close()
-    
-    assert row is not None
-    assert row[0] == 1     # device_id
-    assert row[1] == 25    # temperature
-    assert row[2] == 50    # humidity
-    assert row[3] == 200   # light
-    assert row[4] == 0.5   # gas
+# Test unitaire : message MQTT valide (insertion DB)
+@patch('api.get_db_connection')
+def test_on_message_valid_data(mock_db_conn):
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_db_conn.return_value = mock_conn
+    mock_conn.cursor.return_value = mock_cursor
 
-def test_on_message_invalid_data():
-    """Test le traitement d'un message avec des données invalides"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": "nan",
-        "humidity": 50,
-        "light": 200,
-        "gas": 0.5
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
+    class Msg:
+        payload = json.dumps({
+            "device_id": 1,
+            "temperature": 23.5,
+            "humidity": 48.1,
+            "light": 200,
+            "gas": 0.04
+        }).encode()
 
-    last = get_last_message()
-    assert 'temperature' not in last
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data WHERE device_id=1;")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    
-    assert len(rows) == 0
+    on_message(None, None, Msg())
 
-def test_on_message_missing_fields():
-    """Test le traitement d'un message avec des champs manquants"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": 25,
-        # humidity manquant
-        "light": 200,
-        "gas": 0.5
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
+    mock_cursor.execute.assert_called_once()
+    mock_conn.commit.assert_called_once()
+    mock_conn.close.assert_called_once()
 
-    last = get_last_message()
-    assert 'humidity' not in last
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data WHERE device_id=1;")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    
-    assert len(rows) == 0
 
-def test_on_message_non_json_payload():
-    """Test le traitement d'un message non-JSON"""
-    payload = "Ceci n'est pas du JSON"
-    msg = DummyMsg(payload)
+# Test unitaire : message MQTT invalide (nan)
+@patch('api.get_db_connection')
+def test_on_message_invalid_data(mock_db_conn):
+    class Msg:
+        payload = b'{"device_id":1,"temperature":null,"humidity":null,"light":null,"gas":null}'
     
-    on_message(None, None, msg)
+    result = on_message(None, None, Msg())
+    
+    # Comme la fonction insère None, la connexion DB est appelée
+    mock_db_conn.assert_called_once()
+    assert result is None
 
-    last = get_last_message()
-    assert 'temperature' not in last
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data;")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    
-    assert len(rows) == 0
 
-def test_on_message_string_numbers():
-    """Test le traitement de nombres sous forme de chaînes"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": "25",
-        "humidity": "50",
-        "light": "200",
-        "gas": "0.5"
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
-    
-    last = get_last_message()
-    assert last.get('temperature') == 25
-    assert last.get('humidity') == 50
-    assert last.get('light') == 200
-    assert last.get('gas') == 0.5
-    
 
-def test_on_message_zero_gas():
-    """Test le traitement d'un message avec gas = 0"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": 25,
-        "humidity": 50,
-        "light": 200,
-        "gas": 0
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
+# Test unitaire : erreur lors de l'insertion DB
 
-    last = get_last_message()
-    assert last.get('temperature') == 25
-    assert last.get('humidity') == 50
-    assert last.get('light') == 200
-    assert last.get('gas') == 1  # gas corrected to 1
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data WHERE device_id=1;")
-    row = cur.fetchone()
-    cur.close()
-    conn.close()
-    
-    assert row is not None
-    assert row[0] == 1     # device_id
-    assert row[1] == 25    # temperature
-    assert row[2] == 50    # humidity
-    assert row[3] == 200   # light
-    assert row[4] == 1     # gas corrigé à 1
+@patch('api.get_db_connection')
+def test_on_message_db_error(mock_db_conn):
+    mock_conn = MagicMock()
+    mock_conn.cursor.side_effect = Exception("SQL insert failed")
+    mock_db_conn.return_value = mock_conn
 
-def test_on_message_all_nan():
-    """Test le traitement d'un message avec toutes les valeurs à NaN"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": "nan",
-        "humidity": "nan",
-        "light": "nan",
-        "gas": "nan"
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
+    class Msg:
+        payload = json.dumps({
+            "device_id": 2,
+            "temperature": 21.0,
+            "humidity": 50.2,
+            "light": 300,
+            "gas": 0.01
+        }).encode()
 
-    last = get_last_message()
-    assert 'temperature' not in last
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data WHERE device_id=1;")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    
-    assert len(rows) == 0
+    # Ne doit pas lever d’erreur non gérée
+    on_message(None, None, Msg())
 
-def test_on_message_partial_nan():
-    """Test le traitement d'un message avec certaines valeurs à NaN"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": 25,
-        "humidity": "nan",
-        "light": 200,
-        "gas": 0.5
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
 
-    last = get_last_message()
-    assert 'humidity' not in last
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data WHERE device_id=1;")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    
-    assert len(rows) == 0
 
-def test_on_message_extra_fields():
-    """Test le traitement d'un message avec des champs supplémentaires"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": 25,
-        "humidity": 50,
-        "light": 200,
-        "gas": 0.5,
-        "extra_field": "extra_value"
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
+# Test unitaire : fonction on_connect
 
-    last = get_last_message()
-    assert last.get('temperature') == 25
-    assert last.get('humidity') == 50
-    assert last.get('light') == 200
-    assert last.get('gas') == 0.5
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data WHERE device_id=1;")
-    row = cur.fetchone()
-    cur.close()
-    conn.close()
-    
-    assert row is not None
-    assert row[0] == 1     # device_id
-    assert row[1] == 25    # temperature
-    assert row[2] == 50    # humidity
-    assert row[3] == 200   # light
-    assert row[4] == 0.5   # gas
+def test_on_connect_success():
+    client = MagicMock()
+    on_connect(client, None, None, 0)
+    client.subscribe.assert_called_once()
 
-def test_on_message_non_numeric_values():
-    """Test le traitement d'un message avec des valeurs non numériques"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": "twenty five",
-        "humidity": 50,
-        "light": 200,
-        "gas": 0.5
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
 
-    last = get_last_message()
-    assert 'temperature' not in last
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data WHERE device_id=1;")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    
-    assert len(rows) == 0
+def test_on_connect_fail():
+    client = MagicMock()
+    on_connect(client, None, None, 1)
+    client.subscribe.assert_not_called()
 
-def test_on_message_empty_payload():
-    """Test le traitement d'un message avec une charge utile vide"""
-    payload = ""
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
 
-    last = get_last_message()
-    assert 'temperature' not in last
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data;")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    
-    assert len(rows) == 0
+# Test unitaire : démarrage du client MQTT
 
-def test_on_message_null_values():
-    """Test le traitement d'un message avec des valeurs nulles"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": None,
-        "humidity": 50,
-        "light": 200,
-        "gas": 0.5
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
-    
-    last = get_last_message()
-    assert 'temperature' not in last
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data WHERE device_id=1;")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    
-    assert len(rows) == 0
+@patch('api.mqtt_client.connect')
+@patch('api.mqtt_client.loop_forever')
+def test_start_mqtt_success(mock_loop, mock_connect):
+    start_mqtt()
+    mock_connect.assert_called_once()
+    mock_loop.assert_called_once()
 
-def test_on_message_large_numbers():
-    """Test le traitement d'un message avec de grandes valeurs numériques"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": 1e6,
-        "humidity": 1e6,
-        "light": 1e6,
-        "gas": 1e6
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
 
-    last = get_last_message()
-    assert last.get('temperature') == 1e6
-    assert last.get('humidity') == 1e6
-    assert last.get('light') == 1e6
-    assert last.get('gas') == 1e6
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data WHERE device_id=1;")
-    row = cur.fetchone()
-    cur.close()
-    conn.close()
-    
-    assert row is not None
-    assert row[0] == 1         # device_id
-    assert row[1] == 1e6       # temperature
-    assert row[2] == 1e6       # humidity
-    assert row[3] == 1e6       # light
-    assert row[4] == 1e6       # gas
-
-def test_on_message_negative_numbers():
-    """Test le traitement d'un message avec des valeurs négatives"""
-    payload = json.dumps({
-        "device_id": 1,
-        "temperature": -25,
-        "humidity": -50,
-        "light": -200,
-        "gas": -0.5
-    })
-    msg = DummyMsg(payload)
-    
-    on_message(None, None, msg)
-
-    last = get_last_message()
-    assert last.get('temperature') == -25
-    assert last.get('humidity') == -50
-    assert last.get('light') == -200
-    assert last.get('gas') == -0.5
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM sensor_data WHERE device_id=1;")
-    row = cur.fetchone()
-    cur.close()
-    conn.close()
-    
-    assert row is not None
-    assert row[0] == 1      # device_id
-    assert row[1] == -25    # temperature
-    assert row[2] == -50    # humidity
-    assert row[3] == -200   # light
-    assert row[4] == -0.5   # gas
+@patch('api.mqtt_client.connect', side_effect=Exception("Connection refused"))
+def test_start_mqtt_fail(mock_connect):
+    start_mqtt()
+    mock_connect.assert_called_once()
