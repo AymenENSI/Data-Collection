@@ -42,7 +42,7 @@ def on_message(client, userdata, msg):
     global mqtt_data
     try:
         payload = msg.payload.decode()
-        payload = payload.replace("nan", "null")  # corriger les NaN
+        #payload = payload.replace("nan", "null")  # corriger les NaN
         data = json.loads(payload)
         print(f"MQTT received: {data}")
 

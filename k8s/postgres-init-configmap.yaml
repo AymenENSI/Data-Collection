@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: data-collection
+data:
+  init.sql: |
+    CREATE TABLE IF NOT EXISTS public.sensor_data (
+    id SERIAL PRIMARY KEY,
+    device_id INT,
+    temperature FLOAT,
+    humidity FLOAT,
+    light FLOAT,
+    gas FLOAT,
+    date DATE DEFAULT CURRENT_DATE,
+    hour TIME DEFAULT CURRENT_TIME
+    );

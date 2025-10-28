@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: data-mosquitto
+  namespace: data-collection
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: data-mosquitto
+  template:
+    metadata:
+      labels:
+        app: data-mosquitto
+    spec:
+      containers:
+        - name: data-mosquitto
+          image: eclipse-mosquitto:2
+          ports:
+            - containerPort: 1883
+          volumeMounts:
+            - name: mosquitto-config
+              mountPath: /mosquitto/config/mosquitto.conf
+              subPath: mosquitto.conf
+            - name: mosquitto-data
+              mountPath: /mosquitto/data
+      volumes:
+        - name: mosquitto-config
+          configMap:
+            name: mosquitto_config
+        - name: mosquitto-data
+          emptyDir: {}

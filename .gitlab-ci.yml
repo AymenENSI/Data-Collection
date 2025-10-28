@@ -1,0 +1,52 @@
+stages:
+  - test
+  - build
+  - deploy
+
+variables:
+  DOCKER_REGISTRY: registry.azurecr.io  # Remplace par ton Azure Container Registry
+  IMAGE_NAME: $DOCKER_REGISTRY/data-collection-api
+  AZURE_RESOURCE_GROUP: data_collection_proj
+  AZURE_AKS_CLUSTER: data_collection_cluster
+  KUBECONFIG: /tmp/kubeconfig
+
+
+# Étape 1 : Test
+test:
+  stage: test
+  image: python:3.11
+  services:
+    - name: postgres:15
+      alias: db
+  before_script:
+    - pip install -r requirements.txt
+    - pip install pytest pytest-mock
+  script:
+    - pytest -v
+
+
+# Étape 2 : Build Docker
+build:
+  stage: build
+  image: docker:24.0.5
+  services:
+    - docker:dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  script:
+    - docker login $DOCKER_REGISTRY -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD
+    - docker build -t $IMAGE_NAME:latest .
+    - docker push $IMAGE_NAME:latest
+
+# Étape 3 : Deploy sur AKS
+
+deploy:
+  stage: deploy
+  image: mcr.microsoft.com/azure-cli:latest
+  script:
+    - az aks get-credentials --resource-group $AZURE_RESOURCE_GROUP --name $AZURE_AKS_CLUSTER --file $KUBECONFIG
+    - export KUBECONFIG=$KUBECONFIG
+    - kubectl set image deployment/data-collection-api data-collection-api=$IMAGE_NAME:latest
+    - kubectl rollout status deployment/data-collection-api
+  only:
+    - main

@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: data-collection-api
+  namespace: data-collection
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: data-collection-api
+  template:
+    metadata:
+      labels:
+        app: data-collection-api
+    spec:
+      containers:
+        - name: data-collection-api
+          image: data-collection-api:latest
+          ports:
+            - containerPort: 5000
+          env:
+            - name: FLASK_ENV
+              value: "production"
+            - name: DB_HOST
+              value: "data_postgres"
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: "data_collection"
+            - name: DB_USER
+              value: "postgres"
+            - name: DB_PASSWORD
+              value: "postgres"
+            - name: MQTT_BROKER
+              value: "data_mosquitto"
+            - name: MQTT_PORT
+              value: "1883"

@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: data-postgres
+  namespace: data-collection
+spec:
+  selector:
+    app: data_postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
