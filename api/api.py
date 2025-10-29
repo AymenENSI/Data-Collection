@@ -90,7 +90,7 @@ def start_mqtt():
         mqtt_client.connect(MQTT_BROKER, MQTT_PORT, 60)
         mqtt_client.loop_forever()
     except Exception as e:
-        print(f"❌ Could not connect to MQTT broker: {e}")
+        print(f"Could not connect to MQTT broker: {e}")
 
 # Lancer MQTT dans un thread séparé
 threading.Thread(target=start_mqtt, daemon=True).start()
