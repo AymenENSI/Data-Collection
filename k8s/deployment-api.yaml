@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: data-collection-api
-          image: data-collection-api:latest
+          image: data_collection_api:latest
           ports:
             - containerPort: 5000
           env:
