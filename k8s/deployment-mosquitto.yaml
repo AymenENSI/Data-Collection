@@ -20,13 +20,13 @@ spec:
             - containerPort: 1883
           volumeMounts:
             - name: mosquitto-config
-              mountPath: /mosquitto/config/mosquitto.conf
+              mountPath: /mosquitto/mosquitto.conf
               subPath: mosquitto.conf
             - name: mosquitto-data
               mountPath: /mosquitto/data
       volumes:
         - name: mosquitto-config
           configMap:
-            name: mosquitto_config
+            name: mosquitto-config
         - name: mosquitto-data
           emptyDir: {}

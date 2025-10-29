@@ -5,7 +5,7 @@ metadata:
   namespace: data-collection
 spec:
   selector:
-    app: data_mosquitto
+    app: data-mosquitto
   ports:
     - port: 1883
       targetPort: 1883

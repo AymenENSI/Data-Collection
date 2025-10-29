@@ -5,7 +5,7 @@ metadata:
   namespace: data-collection
 spec:
   selector:
-    app: data_postgres
+    app: data-postgres
   ports:
     - port: 5432
       targetPort: 5432
